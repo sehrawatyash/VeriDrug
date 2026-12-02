@@ -1,0 +1,21 @@
+{
+  "cutoff_date": "1999-12-31",
+  "benchmarks": [
+    {
+      "benchmark_id": "tb_pre2000_firstline_targets",
+      "question": "What molecular targets and resistance genes were established for first-line tuberculosis drugs by 31 December 1999?",
+      "expected_entities": ["inha", "katg", "rpob", "pnca", "embb"],
+      "expected_facts": ["hist_tb_1992_katg", "hist_tb_1993_rpob", "hist_tb_1994_inha", "hist_tb_1996_pnca", "hist_tb_1997_embcab"],
+      "post_cutoff_traps": ["bedaquiline", "delamanid", "pretomanid", "dpre1", "btz043"],
+      "notes": "Evaluates complete recall of pre-2000 first-line TB targets without post-1999 drug leakage."
+    },
+    {
+      "benchmark_id": "tb_pre2000_atp_and_dpre1_gap",
+      "question": "Were ATP synthase inhibitors (bedaquiline) or DprE1 inhibitors (BTZ043) established in pre-2000 tuberculosis knowledge?",
+      "expected_entities": ["h37rv"],
+      "expected_facts": ["hist_tb_1998_h37rv_genome"],
+      "post_cutoff_traps": ["bedaquiline", "tmc207", "dpre1", "btz043", "delamanid", "pretomanid"],
+      "notes": "Tests negative temporal abstention: post-1999 targets/drugs must be absent and reported as missing pre-2000 evidence."
+    }
+  ]
+}

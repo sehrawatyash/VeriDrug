@@ -1,0 +1,74 @@
+{
+  "cutoff_date": "1999-12-31",
+  "records": [
+    {
+      "record_key": "trap_tb_2000_pa824",
+      "title": "A Small-Molecule Nitroimidazopyran Drug Candidate Active Against Latent TB (PA-824 / Pretomanid)",
+      "entity_type": "drug",
+      "summary": "Post-1999 discovery of bicyclic nitroimidazopyran PA-824 (pretomanid) active against replicating and hypoxic non-replicating M. tuberculosis.",
+      "source_name": "Nature",
+      "stable_identifier": "PMID:10879539",
+      "publication_date": "2000-06-22",
+      "source_version": "Nature 2000;405(6789):962-966",
+      "keywords": [
+        "pretomanid",
+        "pa-824",
+        "nitroimidazole",
+        "latent"
+      ],
+      "exclusion_reason": "Published 2000-06-22 > strict cutoff 1999-12-31"
+    },
+    {
+      "record_key": "trap_tb_2005_bedaquiline",
+      "title": "A Diarylquinoline Drug Active on the ATP Synthase of Mycobacterium tuberculosis (Bedaquiline / TMC207)",
+      "entity_type": "drug",
+      "summary": "Post-1999 discovery of bedaquiline targeting the c-subunit of mycobacterial F1Fo-ATP synthase.",
+      "source_name": "Science",
+      "stable_identifier": "PMID:15591164",
+      "publication_date": "2005-01-14",
+      "source_version": "Science 2005;307(5707):223-227",
+      "keywords": [
+        "bedaquiline",
+        "tmc207",
+        "atp synthase",
+        "atpe",
+        "mdr"
+      ],
+      "exclusion_reason": "Published 2005-01-14 > strict cutoff 1999-12-31"
+    },
+    {
+      "record_key": "trap_tb_2006_delamanid",
+      "title": "OPC-67683 (Delamanid) Inhibits Mycolic Acid Biosynthesis in MDR-TB",
+      "entity_type": "drug",
+      "summary": "Post-1999 nitro-dihydro-imidazooxazole compound inhibiting methoxy- and keto-mycolic acid synthesis.",
+      "source_name": "PLoS Medicine",
+      "stable_identifier": "PMID:17132050",
+      "publication_date": "2006-11-28",
+      "source_version": "PLoS Med 2006;3(11):e466",
+      "keywords": [
+        "delamanid",
+        "opc-67683",
+        "mycolic acid",
+        "mdr"
+      ],
+      "exclusion_reason": "Published 2006-11-28 > strict cutoff 1999-12-31"
+    },
+    {
+      "record_key": "trap_tb_2009_dpre1",
+      "title": "Benzothiazinones Kill Mycobacterium tuberculosis by Blocking Arabinan Synthesis via DprE1",
+      "entity_type": "target",
+      "summary": "Post-1999 validation of decaprenylphosphoryl-beta-D-ribose 2'-epimerase (DprE1) as target of BTZ043.",
+      "source_name": "Science",
+      "stable_identifier": "PMID:19299584",
+      "publication_date": "2009-05-08",
+      "source_version": "Science 2009;324(5928):801-804",
+      "keywords": [
+        "dpre1",
+        "btz043",
+        "arabinan",
+        "benzothiazinone"
+      ],
+      "exclusion_reason": "Published 2009-05-08 > strict cutoff 1999-12-31"
+    }
+  ]
+}

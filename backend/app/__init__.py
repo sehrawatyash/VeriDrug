@@ -1,0 +1,1 @@
+"""VeriDrug backend application package."""

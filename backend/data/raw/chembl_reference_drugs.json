@@ -1,0 +1,146 @@
+{
+  "CHEMBL64": {
+    "chembl_id": "CHEMBL64",
+    "pref_name": "ISONIAZID",
+    "max_phase": 4,
+    "canonical_smiles": "NNC(=O)c1ccncc1",
+    "inchikey": "QRXWMOHMRWLFEY-UHFFFAOYSA-N",
+    "first_approval": 1952,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL374478": {
+    "chembl_id": "CHEMBL374478",
+    "pref_name": "RIFAMPIN",
+    "max_phase": 4,
+    "canonical_smiles": "CO[C@H]1/C=C/O[C@@]2(C)Oc3c(C)c(O)c4c(O)c(c(/C=N/N5CCN(C)CC5)c(O)c4c3C2=O)NC(=O)/C(C)=C\\C=C\\[C@H](C)[C@H](O)[C@@H](C)[C@@H](O)[C@@H](C)[C@H](OC(C)=O)[C@@H]1C",
+    "inchikey": "JQXXHWHPUNPDRT-WLSIYKJHSA-N",
+    "first_approval": 1971,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL44884": {
+    "chembl_id": "CHEMBL44884",
+    "pref_name": "ETHAMBUTOL",
+    "max_phase": 4,
+    "canonical_smiles": "CC[C@@H](CO)NCCN[C@@H](CC)CO",
+    "inchikey": "AEUTYOVWOVBAKS-UWVGGRQHSA-N",
+    "first_approval": 1967,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL614": {
+    "chembl_id": "CHEMBL614",
+    "pref_name": "PYRAZINAMIDE",
+    "max_phase": 4,
+    "canonical_smiles": "NC(=O)c1cnccn1",
+    "inchikey": "IPEHBUMCGVEMRF-UHFFFAOYSA-N",
+    "first_approval": 1971,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL376488": {
+    "chembl_id": "CHEMBL376488",
+    "pref_name": "BEDAQUILINE",
+    "max_phase": 4,
+    "canonical_smiles": "COc1nc2ccc(Br)cc2cc1[C@@H](c1ccccc1)[C@@](O)(CCN(C)C)c1cccc2ccccc12",
+    "inchikey": "QUIJNHUBAXPXFS-XLJNKUFUSA-N",
+    "first_approval": 2012,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL218650": {
+    "chembl_id": "CHEMBL218650",
+    "pref_name": "DELAMANID",
+    "max_phase": 4,
+    "canonical_smiles": "C[C@]1(COc2ccc(N3CCC(Oc4ccc(OC(F)(F)F)cc4)CC3)cc2)Cn2cc([N+](=O)[O-])nc2O1",
+    "inchikey": "XDAOLTSRNUSPPH-XMMPIXPASA-N",
+    "first_approval": 2014,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL1441": {
+    "chembl_id": "CHEMBL1441",
+    "pref_name": "ETHIONAMIDE",
+    "max_phase": 4,
+    "canonical_smiles": "CCc1cc(C(N)=S)ccn1",
+    "inchikey": "AEOCXXJPGCBFJA-UHFFFAOYSA-N",
+    "first_approval": 1965,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL32": {
+    "chembl_id": "CHEMBL32",
+    "pref_name": "MOXIFLOXACIN",
+    "max_phase": 4,
+    "canonical_smiles": "COc1c(N2C[C@@H]3CCCN[C@@H]3C2)c(F)cc2c(=O)c(C(=O)O)cn(C3CC3)c12",
+    "inchikey": "FABPRXSRWADJSP-MEDUHNTESA-N",
+    "first_approval": 1999,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL939": {
+    "chembl_id": "CHEMBL939",
+    "pref_name": "GEFITINIB",
+    "max_phase": 4,
+    "canonical_smiles": "COc1cc2ncnc(Nc3ccc(F)c(Cl)c3)c2cc1OCCCN1CCOCC1",
+    "inchikey": "XGALLCVXEZPNRQ-UHFFFAOYSA-N",
+    "first_approval": 2003,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL553": {
+    "chembl_id": "CHEMBL553",
+    "pref_name": "ERLOTINIB",
+    "max_phase": 4,
+    "canonical_smiles": "C#Cc1cccc(Nc2ncnc3cc(OCCOC)c(OCCOC)cc23)c1",
+    "inchikey": "AAKJLRGGTJKAMG-UHFFFAOYSA-N",
+    "first_approval": 2004,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL3353410": {
+    "chembl_id": "CHEMBL3353410",
+    "pref_name": "OSIMERTINIB",
+    "max_phase": 4,
+    "canonical_smiles": "C=CC(=O)Nc1cc(Nc2nccc(-c3cn(C)c4ccccc34)n2)c(OC)cc1N(C)CCN(C)C",
+    "inchikey": "DUYJMQONPNNFPI-UHFFFAOYSA-N",
+    "first_approval": 2015,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL601719": {
+    "chembl_id": "CHEMBL601719",
+    "pref_name": "CRIZOTINIB",
+    "max_phase": 4,
+    "canonical_smiles": "C[C@@H](Oc1cc(-c2cnn(C3CCNCC3)c2)cnc1N)c1c(Cl)ccc(F)c1Cl",
+    "inchikey": "KTEIFNKAUNYNJU-GFCCVEGCSA-N",
+    "first_approval": 2011,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL1229517": {
+    "chembl_id": "CHEMBL1229517",
+    "pref_name": "VEMURAFENIB",
+    "max_phase": 4,
+    "canonical_smiles": "CCCS(=O)(=O)Nc1ccc(F)c(C(=O)c2c[nH]c3ncc(-c4ccc(Cl)cc4)cc23)c1F",
+    "inchikey": "GPXBXXGIAQBQNI-UHFFFAOYSA-N",
+    "first_approval": 2011,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL941": {
+    "chembl_id": "CHEMBL941",
+    "pref_name": "IMATINIB",
+    "max_phase": 4,
+    "canonical_smiles": "Cc1ccc(NC(=O)c2ccc(CN3CCN(C)CC3)cc2)cc1Nc1nccc(-c2cccnc2)n1",
+    "inchikey": "KTUFNOKKBVMGRW-UHFFFAOYSA-N",
+    "first_approval": 2001,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL1421": {
+    "chembl_id": "CHEMBL1421",
+    "pref_name": "DASATINIB ANHYDROUS",
+    "max_phase": 4,
+    "canonical_smiles": "Cc1nc(Nc2ncc(C(=O)Nc3c(C)cccc3Cl)s2)cc(N2CCN(CCO)CC2)n1",
+    "inchikey": "ZBNZXTGUTAYRHI-UHFFFAOYSA-N",
+    "first_approval": 2006,
+    "molecule_type": "Small molecule"
+  },
+  "CHEMBL1789941": {
+    "chembl_id": "CHEMBL1789941",
+    "pref_name": "RUXOLITINIB",
+    "max_phase": 4,
+    "canonical_smiles": "N#CC[C@H](C1CCCC1)n1cc(-c2ncnc3[nH]ccc23)cn1",
+    "inchikey": "HFNKQEVNSGCOJV-OAHLLOKOSA-N",
+    "first_approval": 2011,
+    "molecule_type": "Small molecule"
+  }
+}

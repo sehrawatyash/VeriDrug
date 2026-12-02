@@ -1,0 +1,30 @@
+{
+  "results": [
+    {
+      "entries": [
+        {
+          "dbId": "9932444",
+          "stId": "R-HSA-9932444",
+          "id": "R-HSA-9932444",
+          "name": "ATP-dependent chromatin remodelers",
+          "type": "Pathway",
+          "exactType": "Pathway",
+          "species": [
+            "Homo sapiens"
+          ],
+          "summation": "ATP-dependent chromatin remodelers use the energy from ATP hydrolysis to organize or rearrange nucleosomes by altering histone-DNA contacts (reviewed in de la Serna et al, 2006; Hargreaves and Crabtree, 2011; Narlikar et al, 2013; Clapier et al, 2017; Eustermann et al, 2024). There are four main classes of mammalian ATP-dependent chromatin remodellers: SWI/SNF (for switch/sucrose non-fermenting, initially characterized in S. cerevisiae); ISWI (imitation switch), chromodomain helicase DNA-binding (CHD) and INO80 (inositol requiring mutant 80). Each of these complexes is characterized by a SWI2/SNF2-family ATPase domain that contributes the catalytic function and translocates the DNA along the histone core of the nucleosome (reviewed in Narlikar et al, 2013; Clapier et al, 2017; Eustermann et al, 2024). The remainder of the 1 - 1.5MDa complexes are made up of accessory proteins that modulate ATPase activity and contribute to target recognition and specificity by interacting with nucleosomes and histone tails (reviewed in Hargreaves and Crabtree, 2011; Narlikar et al, 2013; Clapier et al, 2017; Eustermann et al, 2024).<br>Human SWI/SNF ATPases bind acetylated nucleosomes through the bromodomains of their two alternative catalytic subunits, SMARCA2 (also known as BRM) or SMARCA4 (BRG1) (Hassan et al, 2002; Singh et al, 2006; Singh et al, 2007; reviewed in Euskirchen et al 2012). Histone and DNA contacts are also mediated by other protein components of the SWI/SNF complex (reviewed in Euskirchen et al, 2012; Cenik and Shilatifard, 2021). SWI/SNF chromatin remodellers are generally involved in gene activation or repression and provide access to chromatin by repositioning or ejecting nucleosomes (reviewed in Eustermann et al, 2024).<br>Human CHD family ATPases contain one of nine catalytic CHD protein paralogs. DNA-binding is mediated by contacts between methylated histones and the chromodomain of CHD1-9, as well as through other protein constituents of the ATPase complex (Bannister et al, 2001; Lachner et al, 2001; Flanagan et al, 2005; Sims et al, 2005; reviewed in Eustermann et al, 2024). CHD family ATPases are involved in diverse chromatin remodelling activities, including nucleosome assembly and spacing, access to regulatory elements and changes to histone composition (reviewed in Clapier et al, 2017).<br>Human ISWI family ATPases contain one of two potential catalytic subunits, SMARCA5 (also known as SNF2H) or SMARCA1 (SNF2L), that interact with unmodified histone tails through their SANT domains (Grune et al, 2003; Boyer et al, 2004). ISWI complexes are generally involved in nucleosome maturation and regulation of spacing and assembly, often resulting in repressive gene states, but some are also involved in transcriptional activation (Xiao et al, 2001; reviewed in Clapier et al, 2017; Eustermann et al, 2024).<br>Human INO80 family ATPases contain one of three catalytic subunits, INO80, SRCAP or EP400. INO80 complexes generally contribute more to histone exchange than to nucleosome spacing, assembly or access (reviewed in Clapier et al, 2017; Eustermann et al, 2024).",
+          "isDisease": false,
+          "hasReferenceEntity": false,
+          "hasEHLD": true,
+          "disease": false
+        }
+      ],
+      "typeName": "Pathway",
+      "entriesCount": 1,
+      "rowCount": 1
+    }
+  ],
+  "rowCount": 1,
+  "numberOfGroups": 1,
+  "numberOfMatches": 1
+}

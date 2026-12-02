@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+dist/
+coverage/
+
+# Environment & local secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Local databases / logs
+.pgdata/
+*.db
+*.sqlite
+logs/
+*.log
+
+# Large raw caches / local test uploads
+backend/data/raw/*.tmp
+backend/data/raw/imports/
+backend/data/processed/imports/
+backend/app/ml/artifacts/*-test.*
+
+# OS / TypeScript incremental artifacts
+.DS_Store
+**/.DS_Store
+*.tsbuildinfo

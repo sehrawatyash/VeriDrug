@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: veridrug-postgres
+    environment:
+      POSTGRES_USER: veridrug
+      POSTGRES_PASSWORD: veridrug_secure_password
+      POSTGRES_DB: veridrug
+    ports:
+      - "5432:5432"
+    volumes:
+      - veridrug_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U veridrug -d veridrug"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: veridrug-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+asyncpg://veridrug:veridrug_secure_password@postgres:5432/veridrug
+      SYNC_DATABASE_URL: postgresql+psycopg://veridrug:veridrug_secure_password@postgres:5432/veridrug
+      SECRET_KEY: ${SECRET_KEY:-replace-with-64-char-production-secret}
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      HISTORICAL_TB_CUTOFF_DATE: "1999-12-31"
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/v1/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
+    container_name: veridrug-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+
+volumes:
+  veridrug_pgdata:

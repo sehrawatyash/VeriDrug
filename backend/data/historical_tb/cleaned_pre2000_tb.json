@@ -1,0 +1,117 @@
+{
+  "cutoff_date": "1999-12-31",
+  "records": [
+    {
+      "record_key": "hist_tb_1948_streptomycin",
+      "title": "MRC Randomized Trial of Streptomycin in Pulmonary Tuberculosis",
+      "entity_type": "drug",
+      "summary": "Landmark 1948 randomized controlled trial establishing streptomycin efficacy against pulmonary Mycobacterium tuberculosis and documenting early drug resistance.",
+      "source_name": "British Medical Journal",
+      "stable_identifier": "PMID:18890300",
+      "publication_date": "1948-10-30",
+      "source_version": "BMJ 1948;2(4582):769-782",
+      "keywords": [
+        "streptomycin",
+        "pulmonary",
+        "trial",
+        "resistance"
+      ]
+    },
+    {
+      "record_key": "hist_tb_1992_katg",
+      "title": "Catalase-peroxidase (katG) Mutations Confer Isoniazid Resistance",
+      "entity_type": "gene",
+      "summary": "Deletion or mutation of mycobacterial katG abolishes catalase-peroxidase activation of the prodrug isoniazid.",
+      "source_name": "Nature",
+      "stable_identifier": "PMID:1501693",
+      "publication_date": "1992-08-13",
+      "source_version": "Nature 1992;358(6387):591-593",
+      "keywords": [
+        "isoniazid",
+        "katg",
+        "prodrug",
+        "resistance"
+      ]
+    },
+    {
+      "record_key": "hist_tb_1993_rpob",
+      "title": "Detection of Rifampicin Resistance Mutations in rpoB",
+      "entity_type": "target",
+      "summary": "Missense mutations within an 81-bp core region of the RNA polymerase beta-subunit gene rpoB account for clinical rifampicin resistance.",
+      "source_name": "The Lancet",
+      "stable_identifier": "PMID:8095569",
+      "publication_date": "1993-03-13",
+      "source_version": "Lancet 1993;341(8846):647-650",
+      "keywords": [
+        "rifampicin",
+        "rpob",
+        "rna polymerase",
+        "resistance"
+      ]
+    },
+    {
+      "record_key": "hist_tb_1994_inha",
+      "title": "inhA Encodes the Target of Isoniazid and Ethionamide",
+      "entity_type": "target",
+      "summary": "Identification of inhA enoyl-ACP reductase in mycolic acid biosynthesis as the shared target of isoniazid and ethionamide.",
+      "source_name": "Science",
+      "stable_identifier": "PMID:8290967",
+      "publication_date": "1994-01-14",
+      "source_version": "Science 1994;263(5144):227-230",
+      "keywords": [
+        "isoniazid",
+        "ethionamide",
+        "inha",
+        "mycolic acid"
+      ]
+    },
+    {
+      "record_key": "hist_tb_1996_pnca",
+      "title": "Mutations in Pyrazinamidase Gene pncA Cause Pyrazinamide Resistance",
+      "entity_type": "gene",
+      "summary": "Loss of pyrazinamidase activity encoded by pncA prevents conversion of pyrazinamide to active pyrazinoic acid.",
+      "source_name": "Nature Medicine",
+      "stable_identifier": "PMID:8640557",
+      "publication_date": "1996-06-01",
+      "source_version": "Nat Med 1996;2(6):662-667",
+      "keywords": [
+        "pyrazinamide",
+        "pnca",
+        "pyrazinamidase",
+        "resistance"
+      ]
+    },
+    {
+      "record_key": "hist_tb_1997_embcab",
+      "title": "Ethambutol Target Identification in embCAB Operon",
+      "entity_type": "target",
+      "summary": "Characterization of embB arabinosyltransferase mutations associated with ethambutol resistance in M. tuberculosis.",
+      "source_name": "Antimicrobial Agents and Chemotherapy",
+      "stable_identifier": "PMID:9145859",
+      "publication_date": "1997-04-01",
+      "source_version": "AAC 1997;41(5):979-984",
+      "keywords": [
+        "ethambutol",
+        "embb",
+        "embcab",
+        "cell wall"
+      ]
+    },
+    {
+      "record_key": "hist_tb_1998_h37rv_genome",
+      "title": "Complete Genome Sequence of Mycobacterium tuberculosis H37Rv",
+      "entity_type": "pathway",
+      "summary": "Complete 4.41 Mb genome sequence of M. tuberculosis H37Rv revealing ~4,000 genes and extensive lipid metabolism machinery.",
+      "source_name": "Nature",
+      "stable_identifier": "PMID:9634230",
+      "publication_date": "1998-06-11",
+      "source_version": "Nature 1998;393(6685):537-544",
+      "keywords": [
+        "h37rv",
+        "genome",
+        "lipid",
+        "tuberculosis"
+      ]
+    }
+  ]
+}
