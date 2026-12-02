@@ -19,4 +19,4 @@ ENV PORT=80
 
 EXPOSE 80
 
-CMD ["sh", "-c", "if [ -n \"${POSTGRES_URL:-}\" ] || [ -n \"${POSTGRES_URL_NON_POOLING:-}\" ] || { [ -n \"${DATABASE_URL:-}\" ] && ! echo \"$DATABASE_URL\" | grep -q \"localhost\"; }; then alembic upgrade head; else echo 'Warning: Cloud PostgreSQL URL not configured yet; skipping alembic upgrade head.'; fi && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-80}"]
+CMD ["sh", "-c", "if [ -n \"${POSTGRES_URL:-}\" ] || [ -n \"${POSTGRES_URL_NON_POOLING:-}\" ] || { [ -n \"${DATABASE_URL:-}\" ] && ! echo \"$DATABASE_URL\" | grep -q \"localhost\"; }; then alembic upgrade head || (sleep 2 && alembic upgrade head); else echo 'Warning: Cloud PostgreSQL URL not configured yet; skipping alembic upgrade head.'; fi && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-80}"]
