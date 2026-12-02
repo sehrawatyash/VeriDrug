@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Plus, RefreshCw, Server, ShieldAlert, Upload } from "lucide-react";
+import { CheckCircle2, Play, Plus, RefreshCw, Server, ShieldAlert, Upload, XCircle } from "lucide-react";
 
 import { AdminShell } from "@/components/admin/AdminShell";
 import { ConfirmationDialog } from "@/components/admin/ConfirmationDialog";
@@ -38,6 +38,12 @@ export default function AdminModelsPage() {
   } | null>(null);
   const [actionReason, setActionReason] = useState("Administrator governance review");
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [validationResult, setValidationResult] = useState<{
+    id: number;
+    passed: boolean;
+    summary: string;
+    checks: Array<{ id: string; name: string; passed: boolean; metric: string; threshold: string; detail: string }>;
+  } | null>(null);
 
   // Register new model form state
   const [showRegister, setShowRegister] = useState(false);
@@ -66,7 +72,7 @@ export default function AdminModelsPage() {
         body: JSON.stringify({ action, reason }),
       }),
     onSuccess: (res) => {
-      setFeedback({ type: "ok", text: res.message });
+      setFeedback({ type: "ok", text: res.message || "Model lifecycle updated." });
       setPendingAction(null);
       qc.invalidateQueries({ queryKey: ["admin-center-models"] });
       qc.invalidateQueries({ queryKey: ["admin-center-overview"] });
@@ -75,6 +81,27 @@ export default function AdminModelsPage() {
       setFeedback({ type: "err", text: err.message });
       setPendingAction(null);
     },
+  });
+
+  const validateSuiteMut = useMutation({
+    mutationFn: (id: number) =>
+      apiFetch<{
+        id: number;
+        validation_status: string;
+        passed: boolean;
+        summary: string;
+        checks: Array<{ id: string; name: string; passed: boolean; metric: string; threshold: string; detail: string }>;
+      }>(`/admin-center/models/${id}/validate-run`, { method: "POST" }),
+    onSuccess: (res) => {
+      setValidationResult(res);
+      setFeedback({
+        type: res.passed ? "ok" : "err",
+        text: `${res.summary} (status=${res.validation_status})`,
+      });
+      qc.invalidateQueries({ queryKey: ["admin-center-models"] });
+      qc.invalidateQueries({ queryKey: ["admin-center-overview"] });
+    },
+    onError: (err: Error) => setFeedback({ type: "err", text: err.message }),
   });
 
   const registerMut = useMutation({
@@ -247,7 +274,8 @@ export default function AdminModelsPage() {
                     <CardDescription>{activeSelection.training_dataset_desc}</CardDescription>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {activeSelection.validation_status === "unverified" && (
+                    {(activeSelection.validation_status === "unvalidated" ||
+                      activeSelection.validation_status === "validation_failed") && (
                       <Button
                         size="sm"
                         variant="secondary"
@@ -259,11 +287,12 @@ export default function AdminModelsPage() {
                     )}
                     <Button
                       size="sm"
-                      variant="outline"
-                      onClick={() => setPendingAction({ model: activeSelection, action: "validate" })}
+                      variant="primary"
+                      disabled={validateSuiteMut.isPending}
+                      onClick={() => validateSuiteMut.mutate(activeSelection.id)}
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Mark Validated
+                      <Play className="h-3.5 w-3.5" />
+                      {validateSuiteMut.isPending ? "Running Checks..." : "Run Validation Suite"}
                     </Button>
                   </div>
                 </CardHeader>
@@ -286,6 +315,45 @@ export default function AdminModelsPage() {
                         )}
                       </div>
                     </div>
+
+                    {(() => {
+                      const activeReport =
+                        (validationResult?.id === activeSelection.id ? validationResult : null) ??
+                        ((activeSelection.model_card?.validation_report as {
+                          passed: boolean;
+                          summary: string;
+                          checks: Array<{ id: string; name: string; passed: boolean; metric: string; threshold: string; detail: string }>;
+                        } | undefined) ?? null);
+                      if (!activeReport) return null;
+                      return (
+                        <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold text-slate-900">Executable Validation Suite Checks</p>
+                            <Badge variant={activeReport.passed ? "emerald" : "rose"}>
+                              {activeReport.passed ? "ALL GATES PASSED" : "FAILED"}
+                            </Badge>
+                          </div>
+                          <p className="text-[11px] text-slate-600">{activeReport.summary}</p>
+                          <div className="space-y-1.5">
+                            {activeReport.checks?.map((c) => (
+                              <div key={c.id} className="rounded border border-slate-100 bg-slate-50 px-2.5 py-1.5">
+                                <p className="flex items-center gap-1.5 font-semibold text-slate-800">
+                                  {c.passed ? (
+                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                  ) : (
+                                    <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                                  )}
+                                  {c.name}
+                                </p>
+                                <p className="pl-5 text-[11px] text-slate-500">
+                                  {c.metric} · {c.threshold}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     <div className="rounded-lg border border-slate-200 bg-white p-3">
                       <p className="mb-1.5 font-semibold text-slate-800">Hyperparameters</p>

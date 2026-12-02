@@ -13,6 +13,7 @@ from app.core.database import AsyncSessionLocal, get_db
 from app.core.security import require_admin
 from app.ml.dataset_builder import PROCESSED_DIR
 from app.ml.train_dti import ARTIFACTS_DIR, train_and_evaluate_all
+from app.ml.validator import validate_model_artifact
 from app.models.admin import AdminNotification
 from app.models.ml import EvaluationRun, ModelVersion, TrainingExperiment
 from app.models.user import User
@@ -111,14 +112,32 @@ async def update_model_lifecycle(
         raise HTTPException(status_code=404, detail="Model version not found.")
 
     act = payload.action
+    validation_report: dict[str, Any] | None = None
     if act == "validate":
-        eval_cnt = (
-            await db.execute(select(EvaluationRun.id).where(EvaluationRun.model_version_id == mv.id).limit(1))
-        ).scalar_one_or_none()
-        if not eval_cnt:
+        validation_report = await asyncio.to_thread(
+            validate_model_artifact,
+            mv.model_type,
+            mv.artifact_path,
+            mv.version,
+        )
+        card = dict(mv.model_card or {})
+        card["validation_report"] = validation_report
+        mv.model_card = card
+        if not validation_report["passed"]:
+            mv.validation_status = "validation_failed"
+            await record_audit_event(
+                db,
+                action="model_validation_failed",
+                resource_type="model_version",
+                resource_id=str(mv.id),
+                user_id=admin.id,
+                status_code=422,
+                details={"summary": validation_report["summary"]},
+            )
+            await db.commit()
             raise HTTPException(
-                status_code=400,
-                detail="Cannot mark model validated: no persisted evaluation runs exist for this model version.",
+                status_code=422,
+                detail=f"Model validation suite failed: {validation_report['summary']}",
             )
         mv.validation_status = "validated"
     elif act == "approve_override":
@@ -178,6 +197,45 @@ async def update_model_lifecycle(
         "deployment_status": mv.deployment_status,
         "validation_status": mv.validation_status,
         "is_active": mv.is_active,
+        "validation_report": validation_report,
+    }
+
+
+@router.post("/models/{model_id}/validate-run")
+async def run_model_validation_endpoint(
+    model_id: int,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    mv = (await db.execute(select(ModelVersion).where(ModelVersion.id == model_id))).scalar_one_or_none()
+    if not mv:
+        raise HTTPException(status_code=404, detail="Model version not found.")
+
+    validation_report = await asyncio.to_thread(
+        validate_model_artifact,
+        mv.model_type,
+        mv.artifact_path,
+        mv.version,
+    )
+    card = dict(mv.model_card or {})
+    card["validation_report"] = validation_report
+    mv.model_card = card
+    mv.validation_status = "validated" if validation_report["passed"] else "validation_failed"
+
+    await record_audit_event(
+        db,
+        action="model_validation_executed",
+        resource_type="model_version",
+        resource_id=str(mv.id),
+        user_id=admin.id,
+        status_code=200 if validation_report["passed"] else 422,
+        details={"passed": validation_report["passed"], "summary": validation_report["summary"]},
+    )
+    await db.commit()
+    return {
+        "id": mv.id,
+        "validation_status": mv.validation_status,
+        **validation_report,
     }
 
 
@@ -244,26 +302,53 @@ async def _run_training_experiment_bg(exp_id: int, version_tag: str) -> None:
             return
         exp.status = "running"
         exp.started_at = datetime.now(timezone.utc)
-        exp.logs_text += f"[{exp.started_at.isoformat()}] Started training worker for {exp.algorithm} (seed={exp.random_seed})...\n"
+        hp = dict(exp.hyperparameters or {})
+        seed_val = int(exp.random_seed or 42)
+        n_est = int(hp.get("n_estimators", 280))
+        m_depth = int(hp.get("max_depth", 6))
+        lr = float(hp.get("learning_rate", 0.06))
+        split_strat = str((exp.split_config or {}).get("strategy", "stratified_murcko_scaffold"))
+        exp.logs_text += (
+            f"[{exp.started_at.isoformat()}] Started training worker for {exp.algorithm} "
+            f"(seed={seed_val}, n_estimators={n_est}, max_depth={m_depth}, lr={lr}, split={split_strat})...\n"
+        )
         await db.commit()
 
     t0 = time.perf_counter()
     try:
-        report = await asyncio.to_thread(train_and_evaluate_all, version_tag)
+        report = await asyncio.to_thread(
+            train_and_evaluate_all,
+            version_tag,
+            seed_val,
+            n_est,
+            m_depth,
+            lr,
+            split_strat,
+        )
         duration = round(time.perf_counter() - t0, 2)
+
+        model_key_map = {
+            "xgboost_dti": "xgb_primary",
+            "rf_baseline": "rf_baseline",
+            "deep_dti": "deep_dti_mlp",
+            "full_benchmark": "xgb_primary",
+        }
+        chosen_key = model_key_map.get(exp.algorithm, "xgb_primary")
+        m_info = report["models"][chosen_key]
+        cls_ds = report["classification_dataset"]
+
+        val_report = await asyncio.to_thread(
+            validate_model_artifact,
+            m_info["model_type"],
+            m_info["artifact_path"],
+            version_tag,
+            seed_val,
+        )
 
         async with AsyncSessionLocal() as db:
             exp = (await db.execute(select(TrainingExperiment).where(TrainingExperiment.id == exp_id))).scalar_one_or_none()
             if not exp:
                 return
-            model_key_map = {
-                "xgboost_dti": "xgb_primary",
-                "rf_baseline": "rf_baseline",
-                "deep_dti": "deep_dti_mlp",
-                "full_benchmark": "xgb_primary",
-            }
-            m_info = report["models"][model_key_map.get(exp.algorithm, "xgb_primary")]
-            cls_ds = report["classification_dataset"]
 
             mv = ModelVersion(
                 name=f"{m_info['name']} (Exp #{exp.id})",
@@ -275,15 +360,18 @@ async def _run_training_experiment_bg(exp_id: int, version_tag: str) -> None:
                 training_dataset_desc=f"ChEMBL scaffold-split n={cls_ds['total']}",
                 dataset_version=exp.dataset_version,
                 feature_spec=report["feature_spec"],
-                hyperparameters=exp.hyperparameters,
+                hyperparameters={**(exp.hyperparameters or {}), "threshold": m_info.get("threshold")},
                 model_card={
                     "intended_use": "Exploratory drug-target prediction (trained via Admin Training Center)",
                     "evaluation_date": report["evaluated_at"],
                     "split_strategy": cls_ds["split_strategy"],
+                    "cv_metrics": m_info.get("cv_metrics"),
+                    "leakage_audit": cls_ds.get("leakage_audit"),
+                    "validation_report": val_report,
                 },
                 limitations=m_info["limitations"],
                 deployment_status="staging",
-                validation_status="validated",
+                validation_status="validated" if val_report["passed"] else "validation_failed",
                 training_duration_seconds=duration,
                 trained_by_id=exp.created_by_id,
                 is_active=False,
@@ -314,16 +402,24 @@ async def _run_training_experiment_bg(exp_id: int, version_tag: str) -> None:
             exp.duration_seconds = duration
             exp.record_count = cls_ds["total"]
             exp.artifact_path = m_info["artifact_path"]
-            exp.metrics = {k: v for k, v in m_info["test_metrics"].items() if k not in ("roc_curve", "pr_curve", "calibration_bins")}
+            exp.metrics = {
+                **{k: v for k, v in m_info["test_metrics"].items() if k not in ("roc_curve", "pr_curve", "calibration_bins")},
+                "external_roc_auc": m_info["external_test_metrics"].get("roc_auc"),
+                "validation_passed": val_report["passed"],
+            }
             exp.logs_text += (
                 f"[{exp.ended_at.isoformat()}] Training finished in {duration}s. "
-                f"Test ROC-AUC={exp.metrics.get('roc_auc')}, PR-AUC={exp.metrics.get('pr_auc')}, F1={exp.metrics.get('f1')}.\n"
+                f"Test ROC-AUC={exp.metrics.get('roc_auc')}, PR-AUC={exp.metrics.get('pr_auc')}, F1={exp.metrics.get('f1')}. "
+                f"Validation suite: {'PASSED' if val_report['passed'] else 'FAILED'}.\n"
             )
             db.add(
                 AdminNotification(
-                    severity="info",
+                    severity="info" if val_report["passed"] else "warning",
                     title=f"Training Job #{exp.id} Completed",
-                    message=f"{exp.name} completed in {duration}s (ROC-AUC={exp.metrics.get('roc_auc')}). Ready for review & deployment.",
+                    message=(
+                        f"{exp.name} completed in {duration}s (ROC-AUC={exp.metrics.get('roc_auc')}). "
+                        f"Validation: {'PASSED' if val_report['passed'] else 'FAILED'}."
+                    ),
                     category="training",
                     related_resource="/admin/training",
                 )

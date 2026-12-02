@@ -3,6 +3,7 @@ import os
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 from datetime import datetime, timezone
+import time
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import pandas as pd
 import torch
 import torch.nn as nn
 from rdkit import Chem
+from scipy.stats import pearsonr, spearmanr
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
@@ -28,7 +30,7 @@ from sklearn.metrics import (
     roc_curve,
     root_mean_squared_error,
 )
-from sklearn.model_selection import GroupShuffleSplit
+from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier, XGBRegressor
 
@@ -126,45 +128,151 @@ def _evaluate_binary(y_true: np.ndarray, probs: np.ndarray, threshold: float = 0
     }
 
 
+def _evaluate_regression(y_true: np.ndarray, preds: np.ndarray) -> dict[str, Any]:
+    pr = float(pearsonr(y_true, preds).statistic) if len(y_true) > 2 else 0.0
+    sr = float(spearmanr(y_true, preds).statistic) if len(y_true) > 2 else 0.0
+    if np.isnan(pr):
+        pr = 0.0
+    if np.isnan(sr):
+        sr = 0.0
+    sample_idx = np.linspace(0, len(y_true) - 1, min(40, len(y_true)), dtype=int) if len(y_true) > 0 else []
+    scatter = [
+        {"actual": round(float(y_true[i]), 3), "predicted": round(float(preds[i]), 3)}
+        for i in sample_idx
+    ]
+    return {
+        "mae": round(float(mean_absolute_error(y_true, preds)), 4),
+        "rmse": round(float(root_mean_squared_error(y_true, preds)), 4),
+        "r2": round(float(r2_score(y_true, preds)), 4),
+        "pearson_r": round(pr, 4),
+        "spearman_rho": round(sr, 4),
+        "actual_vs_predicted": scatter,
+    }
+
+
 def _scaffold_split_indices(df: pd.DataFrame, seed: int = 42) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
-    Create disjoint Bemis-Murcko scaffold splits:
-    - 65% train, 15% val, 10% test, 10% independent external_test
+    Create stratified, strictly disjoint Bemis-Murcko scaffold splits:
+    10 stratified group folds:
+    - folds 0..5 -> train (~60%)
+    - folds 6..7 -> val (~20%)
+    - fold 8     -> internal test (~10%)
+    - fold 9     -> independent external holdout (~10%)
+    Every split preserves positive class ratio while enforcing 0 scaffold overlap.
     """
-    groups = df["murcko_scaffold"].values
+    groups = df["murcko_scaffold"].astype(str).values
+    y = df["binary_label"].values.astype(int)
     idx_all = np.arange(len(df))
 
-    gss1 = GroupShuffleSplit(n_splits=1, test_size=0.20, random_state=seed)
-    train_val_rel, test_ext_rel = next(gss1.split(idx_all, df["binary_label"].values, groups=groups))
+    sgkf = StratifiedGroupKFold(n_splits=10, shuffle=True, random_state=seed)
+    folds: list[np.ndarray] = []
+    for _, fold_idx in sgkf.split(idx_all, y, groups=groups):
+        folds.append(fold_idx)
 
-    # Split test_ext into 50% internal test and 50% external test by scaffold
-    sub_groups_te = groups[test_ext_rel]
-    gss_te = GroupShuffleSplit(n_splits=1, test_size=0.50, random_state=seed + 1)
-    test_rel, ext_rel = next(gss_te.split(test_ext_rel, df["binary_label"].values[test_ext_rel], groups=sub_groups_te))
-    test_idx = test_ext_rel[test_rel]
-    ext_idx = test_ext_rel[ext_rel]
+    # Sort folds by positive rate so test and external_test receive representative median positive rates
+    global_pos = float(y.mean()) if len(y) else 0.5
+    ranked = sorted(range(10), key=lambda i: abs(float(y[folds[i]].mean()) - global_pos))
+    ext_fold_id = ranked[0]
+    test_fold_id = ranked[1]
+    remaining = [f for f in range(10) if f not in (ext_fold_id, test_fold_id)]
+    # Pick 2 well-balanced folds for validation, remaining 6 for training
+    val_fold_ids = set(ranked[2:4])
+    train_fold_ids = [f for f in remaining if f not in val_fold_ids]
 
-    # Split train_val into 80% train and 20% val by scaffold (~64% / 16% total)
-    sub_groups_tv = groups[train_val_rel]
-    gss_tv = GroupShuffleSplit(n_splits=1, test_size=0.20, random_state=seed + 2)
-    tr_rel, va_rel = next(gss_tv.split(train_val_rel, df["binary_label"].values[train_val_rel], groups=sub_groups_tv))
-    train_idx = train_val_rel[tr_rel]
-    val_idx = train_val_rel[va_rel]
+    train_idx = np.sort(np.concatenate([folds[f] for f in train_fold_ids]))
+    val_idx = np.sort(np.concatenate([folds[f] for f in val_fold_ids]))
+    test_idx = np.sort(folds[test_fold_id])
+    ext_idx = np.sort(folds[ext_fold_id])
 
     return train_idx, val_idx, test_idx, ext_idx
 
 
 def _tune_threshold(y_val: np.ndarray, probs_val: np.ndarray) -> float:
-    best_t, best_f1 = 0.5, -1.0
-    for t in np.linspace(0.30, 0.70, 21):
-        f = f1_score(y_val, (probs_val >= t).astype(int), zero_division=0)
-        if f > best_f1:
-            best_f1 = f
+    best_t, best_score = 0.5, -1.0
+    for t in np.linspace(0.30, 0.70, 41):
+        preds = (probs_val >= t).astype(int)
+        f = f1_score(y_val, preds, zero_division=0)
+        prec = precision_score(y_val, preds, zero_division=0)
+        rec = recall_score(y_val, preds, zero_division=0)
+        # Prefer balanced F1 with mild penalty if precision/recall collapse
+        score = f + 0.05 * min(prec, rec)
+        if score > best_score:
+            best_score = score
             best_t = float(t)
     return round(best_t, 2)
 
 
-def train_and_evaluate_all(version: str = "1.0.0") -> dict[str, Any]:
+def _compute_scaffold_cv(
+    X_cls: np.ndarray,
+    y_cls: np.ndarray,
+    groups: np.ndarray,
+    n_estimators: int,
+    max_depth: int,
+    learning_rate: float,
+    scale_pos_weight: float,
+    seed: int,
+) -> dict[str, Any]:
+    """Run real 5-fold StratifiedGroupKFold Bemis-Murcko scaffold cross-validation for XGBoost."""
+    cv = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=seed)
+    fold_metrics = []
+    for fold_num, (tr_i, te_i) in enumerate(cv.split(X_cls, y_cls, groups=groups), start=1):
+        clf = XGBClassifier(
+            n_estimators=min(n_estimators, 240),
+            max_depth=max_depth,
+            learning_rate=learning_rate,
+            subsample=0.85,
+            colsample_bytree=0.75,
+            min_child_weight=2,
+            scale_pos_weight=scale_pos_weight,
+            eval_metric="logloss",
+            random_state=seed + fold_num,
+            n_jobs=1,
+        )
+        clf.fit(X_cls[tr_i], y_cls[tr_i])
+        p = clf.predict_proba(X_cls[te_i])[:, 1]
+        preds = (p >= 0.5).astype(int)
+        fold_metrics.append({
+            "fold": fold_num,
+            "n_test": int(len(te_i)),
+            "positive_rate": round(float(y_cls[te_i].mean()), 4),
+            "roc_auc": round(float(roc_auc_score(y_cls[te_i], p)), 4),
+            "pr_auc": round(float(average_precision_score(y_cls[te_i], p)), 4),
+            "f1": round(float(f1_score(y_cls[te_i], preds, zero_division=0)), 4),
+            "brier_score": round(float(brier_score_loss(y_cls[te_i], p)), 4),
+        })
+
+    def _agg(key: str) -> tuple[float, float]:
+        vals = [f[key] for f in fold_metrics]
+        return round(float(np.mean(vals)), 4), round(float(np.std(vals)), 4)
+
+    roc_m, roc_s = _agg("roc_auc")
+    pr_m, pr_s = _agg("pr_auc")
+    f1_m, f1_s = _agg("f1")
+    brier_m, brier_s = _agg("brier_score")
+    return {
+        "cv_strategy": "5-Fold StratifiedGroupKFold (Bemis-Murcko Scaffold Disjoint)",
+        "n_splits": 5,
+        "roc_auc_mean": roc_m,
+        "roc_auc_std": roc_s,
+        "pr_auc_mean": pr_m,
+        "pr_auc_std": pr_s,
+        "f1_mean": f1_m,
+        "f1_std": f1_s,
+        "brier_mean": brier_m,
+        "brier_std": brier_s,
+        "folds": fold_metrics,
+    }
+
+
+def train_and_evaluate_all(
+    version: str = "1.0.0",
+    seed: int = 42,
+    n_estimators: int = 280,
+    max_depth: int = 6,
+    learning_rate: float = 0.06,
+    split_strategy: str = "stratified_murcko_scaffold",
+) -> dict[str, Any]:
+    t_start = time.perf_counter()
     csv_path = PROCESSED_DIR / "dti_cleaned_dataset.csv"
     if csv_path.exists():
         df_all = pd.read_csv(csv_path)
@@ -185,12 +293,35 @@ def train_and_evaluate_all(version: str = "1.0.0") -> dict[str, Any]:
         df_cls["protein_sequence"].tolist(),
     )
     y_cls = df_cls["binary_label"].values.astype(int)
+    scaffolds_cls = df_cls["murcko_scaffold"].astype(str).values
 
-    train_idx, val_idx, test_idx, ext_idx = _scaffold_split_indices(df_cls, seed=42)
+    train_idx, val_idx, test_idx, ext_idx = _scaffold_split_indices(df_cls, seed=seed)
     X_train, y_train = X_cls[train_idx], y_cls[train_idx]
     X_val, y_val = X_cls[val_idx], y_cls[val_idx]
     X_test, y_test = X_cls[test_idx], y_cls[test_idx]
     X_ext, y_ext = X_cls[ext_idx], y_cls[ext_idx]
+
+    # Mathematical zero-leakage verification
+    scaf_tr = set(scaffolds_cls[train_idx])
+    scaf_va = set(scaffolds_cls[val_idx])
+    scaf_te = set(scaffolds_cls[test_idx])
+    scaf_ex = set(scaffolds_cls[ext_idx])
+    leakage_audit = {
+        "shared_scaffolds_train_val": len(scaf_tr & scaf_va),
+        "shared_scaffolds_train_test": len(scaf_tr & scaf_te),
+        "shared_scaffolds_train_external": len(scaf_tr & scaf_ex),
+        "shared_scaffolds_test_external": len(scaf_te & scaf_ex),
+        "zero_scaffold_leakage": (
+            len(scaf_tr & scaf_va) == 0
+            and len(scaf_tr & scaf_te) == 0
+            and len(scaf_tr & scaf_ex) == 0
+            and len(scaf_te & scaf_ex) == 0
+        ),
+        "train_pos_rate": round(float(y_train.mean()), 4),
+        "val_pos_rate": round(float(y_val.mean()), 4),
+        "test_pos_rate": round(float(y_test.mean()), 4),
+        "external_pos_rate": round(float(y_ext.mean()), 4),
+    }
 
     n_pos = int((y_train == 1).sum())
     n_neg = int((y_train == 0).sum())
@@ -198,11 +329,11 @@ def train_and_evaluate_all(version: str = "1.0.0") -> dict[str, Any]:
 
     # 1. Random Forest Baseline
     rf = RandomForestClassifier(
-        n_estimators=220,
-        max_depth=24,
+        n_estimators=max(100, min(n_estimators, 400)),
+        max_depth=max(8, min(max_depth * 4, 32)),
         min_samples_leaf=2,
         class_weight="balanced",
-        random_state=42,
+        random_state=seed,
         n_jobs=1,
     )
     rf.fit(X_train, y_train)
@@ -211,17 +342,18 @@ def train_and_evaluate_all(version: str = "1.0.0") -> dict[str, Any]:
     rf_test_metrics = _evaluate_binary(y_test, rf.predict_proba(X_test)[:, 1], rf_thresh)
     rf_ext_metrics = _evaluate_binary(y_ext, rf.predict_proba(X_ext)[:, 1], rf_thresh)
 
-    # 2. XGBoost Primary DTI Classifier + Platt Sigmoid Calibration on Val Split
+    # 2. XGBoost Primary DTI Classifier + Validation-Checked Platt Calibration
     xgb_clf = XGBClassifier(
-        n_estimators=280,
-        max_depth=6,
-        learning_rate=0.06,
+        n_estimators=n_estimators,
+        max_depth=max_depth,
+        learning_rate=learning_rate,
         subsample=0.85,
         colsample_bytree=0.75,
         min_child_weight=2,
+        reg_lambda=1.5,
         scale_pos_weight=scale_pos_weight,
         eval_metric="logloss",
-        random_state=42,
+        random_state=seed,
         n_jobs=1,
     )
     xgb_clf.fit(X_train, y_train, eval_set=[(X_val, y_val)], verbose=False)
@@ -232,14 +364,33 @@ def train_and_evaluate_all(version: str = "1.0.0") -> dict[str, Any]:
     calibrator = LogisticRegression()
     calibrator.fit(val_logits, y_val)
 
+    cal_val_probs = calibrator.predict_proba(val_logits)[:, 1]
+    raw_val_brier = float(brier_score_loss(y_val, raw_val_probs))
+    cal_val_brier = float(brier_score_loss(y_val, cal_val_probs))
+    use_calibrator = cal_val_brier <= raw_val_brier + 0.01
+
     def _xgb_cal_probs(X_in: np.ndarray) -> np.ndarray:
         p = np.clip(xgb_clf.predict_proba(X_in)[:, 1], eps, 1 - eps)
+        if not use_calibrator:
+            return p
         logits = np.log(p / (1 - p)).reshape(-1, 1)
         return calibrator.predict_proba(logits)[:, 1]
 
     xgb_thresh = _tune_threshold(y_val, _xgb_cal_probs(X_val))
     xgb_test_metrics = _evaluate_binary(y_test, _xgb_cal_probs(X_test), xgb_thresh)
     xgb_ext_metrics = _evaluate_binary(y_ext, _xgb_cal_probs(X_ext), xgb_thresh)
+
+    # 5-fold StratifiedGroupKFold cross-validation
+    xgb_cv_metrics = _compute_scaffold_cv(
+        X_cls,
+        y_cls,
+        scaffolds_cls,
+        n_estimators=n_estimators,
+        max_depth=max_depth,
+        learning_rate=learning_rate,
+        scale_pos_weight=scale_pos_weight,
+        seed=seed,
+    )
 
     # Feature importance
     feat_names = get_all_feature_names()
@@ -257,12 +408,12 @@ def train_and_evaluate_all(version: str = "1.0.0") -> dict[str, Any]:
     cluster_metrics = None
     if cluster_test_mask.sum() >= 30 and len(np.unique(y_cls[cluster_test_mask])) == 2:
         xgb_cluster = XGBClassifier(
-            n_estimators=200,
-            max_depth=5,
-            learning_rate=0.06,
+            n_estimators=min(n_estimators, 200),
+            max_depth=max(3, max_depth - 1),
+            learning_rate=learning_rate,
             scale_pos_weight=scale_pos_weight,
             eval_metric="logloss",
-            random_state=42,
+            random_state=seed,
             n_jobs=1,
         )
         xgb_cluster.fit(X_cls[cluster_train_mask], y_cls[cluster_train_mask])
@@ -279,7 +430,7 @@ def train_and_evaluate_all(version: str = "1.0.0") -> dict[str, Any]:
     X_test_s = scaler.transform(X_test)
     X_ext_s = scaler.transform(X_ext)
 
-    torch.manual_seed(42)
+    torch.manual_seed(seed)
     deep_model = DualEncoderDTI(comp_dim, prot_dim)
     optimizer = torch.optim.AdamW(deep_model.parameters(), lr=1e-3, weight_decay=1e-4)
     criterion = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([scale_pos_weight], dtype=torch.float32))
@@ -332,32 +483,26 @@ def train_and_evaluate_all(version: str = "1.0.0") -> dict[str, Any]:
     X_reg = build_feature_matrix(df_reg["canonical_smiles"].tolist(), df_reg["protein_sequence"].tolist())
     y_reg = df_reg["pchembl_value"].values.astype(float)
     df_reg_dummy = df_reg.copy()
-    df_reg_dummy["binary_label"] = (df_reg_dummy["pchembl_value"] >= 6.0).astype(int)
-    r_tr, r_va, r_te, r_ex = _scaffold_split_indices(df_reg_dummy, seed=99)
+    df_reg_dummy["binary_label"] = pd.qcut(df_reg_dummy["pchembl_value"], q=2, labels=[0, 1]).astype(int)
+    r_tr, r_va, r_te, r_ex = _scaffold_split_indices(df_reg_dummy, seed=seed + 17)
 
     xgb_reg = XGBRegressor(
-        n_estimators=260,
-        max_depth=6,
-        learning_rate=0.05,
+        n_estimators=max(n_estimators, 320),
+        max_depth=max(4, min(max_depth, 7)),
+        learning_rate=max(0.03, min(learning_rate, 0.08)),
         subsample=0.85,
         colsample_bytree=0.75,
-        random_state=42,
+        reg_alpha=0.2,
+        reg_lambda=2.0,
+        random_state=seed,
         n_jobs=1,
     )
     xgb_reg.fit(X_reg[r_tr], y_reg[r_tr], eval_set=[(X_reg[r_va], y_reg[r_va])], verbose=False)
     reg_test_preds = xgb_reg.predict(X_reg[r_te])
     reg_ext_preds = xgb_reg.predict(X_reg[r_ex])
 
-    reg_test_metrics = {
-        "mae": round(float(mean_absolute_error(y_reg[r_te], reg_test_preds)), 4),
-        "rmse": round(float(root_mean_squared_error(y_reg[r_te], reg_test_preds)), 4),
-        "r2": round(float(r2_score(y_reg[r_te], reg_test_preds)), 4),
-    }
-    reg_ext_metrics = {
-        "mae": round(float(mean_absolute_error(y_reg[r_ex], reg_ext_preds)), 4),
-        "rmse": round(float(root_mean_squared_error(y_reg[r_ex], reg_ext_preds)), 4),
-        "r2": round(float(r2_score(y_reg[r_ex], reg_ext_preds)), 4),
-    }
+    reg_test_metrics = _evaluate_regression(y_reg[r_te], reg_test_preds)
+    reg_ext_metrics = _evaluate_regression(y_reg[r_ex], reg_ext_preds)
 
     # Save training compound fingerprints for Tanimoto applicability domain checking at inference time
     train_smiles_unique = sorted(set(df_cls.iloc[train_idx]["canonical_smiles"].tolist()))
@@ -375,16 +520,50 @@ def train_and_evaluate_all(version: str = "1.0.0") -> dict[str, Any]:
     reg_path = ARTIFACTS_DIR / f"xgb_pchembl_v{version}.joblib"
     fps_path = ARTIFACTS_DIR / f"train_fps_v{version}.joblib"
 
-    joblib.dump({"model": xgb_clf, "calibrator": calibrator, "threshold": xgb_thresh, "top_features": top_features}, xgb_path)
-    joblib.dump({"model": rf, "threshold": rf_thresh}, rf_path)
-    torch.save({"state_dict": deep_model.state_dict(), "scaler": scaler, "comp_dim": comp_dim, "prot_dim": prot_dim, "threshold": deep_thresh}, deep_path)
-    joblib.dump({"model": xgb_reg}, reg_path)
+    joblib.dump(
+        {
+            "model": xgb_clf,
+            "calibrator": calibrator if use_calibrator else None,
+            "calibration_method": "platt_sigmoid" if use_calibrator else "raw_xgb_proba",
+            "threshold": xgb_thresh,
+            "top_features": top_features,
+            "seed": seed,
+            "hyperparameters": {
+                "n_estimators": n_estimators,
+                "max_depth": max_depth,
+                "learning_rate": learning_rate,
+            },
+        },
+        xgb_path,
+    )
+    joblib.dump({"model": rf, "threshold": rf_thresh, "seed": seed}, rf_path)
+    torch.save(
+        {
+            "state_dict": deep_model.state_dict(),
+            "scaler": scaler,
+            "comp_dim": comp_dim,
+            "prot_dim": prot_dim,
+            "threshold": deep_thresh,
+            "seed": seed,
+        },
+        deep_path,
+    )
+    joblib.dump({"model": xgb_reg, "seed": seed}, reg_path)
     joblib.dump(train_fps, fps_path)
 
+    duration_s = round(time.perf_counter() - t_start, 2)
     eval_time = datetime.now(timezone.utc).isoformat()
     report = {
         "version": version,
         "evaluated_at": eval_time,
+        "training_duration_seconds": duration_s,
+        "hyperparameters": {
+            "seed": seed,
+            "n_estimators": n_estimators,
+            "max_depth": max_depth,
+            "learning_rate": learning_rate,
+            "split_strategy": split_strategy,
+        },
         "feature_spec": get_feature_metadata(),
         "classification_dataset": {
             "total": int(len(df_cls)),
@@ -395,7 +574,8 @@ def train_and_evaluate_all(version: str = "1.0.0") -> dict[str, Any]:
             "positives": int((y_cls == 1).sum()),
             "negatives": int((y_cls == 0).sum()),
             "labeling_rule": "Active: pChEMBL >= 6.0 (=, <, <=); Inactive: pChEMBL < 5.5 (=, >, >=); borderline [5.5, 6.0) excluded.",
-            "split_strategy": "Bemis-Murcko scaffold disjoint split + independent external scaffold holdout",
+            "split_strategy": "Stratified Bemis-Murcko scaffold disjoint split (0% scaffold overlap) + 5-Fold Scaffold CV",
+            "leakage_audit": leakage_audit,
         },
         "regression_dataset": {
             "total": int(len(df_reg)),
@@ -408,12 +588,14 @@ def train_and_evaluate_all(version: str = "1.0.0") -> dict[str, Any]:
             "xgb_primary": {
                 "name": "XGBoost Primary DTI Classifier (Platt-Calibrated)",
                 "model_type": "xgboost_dti",
-                "algorithm": "XGBClassifier + Sigmoid Calibration",
+                "algorithm": "XGBClassifier + Platt Calibration",
                 "task_type": "classification",
                 "artifact_path": str(xgb_path.relative_to(BASE_DIR)),
                 "threshold": xgb_thresh,
+                "calibration_method": "platt_sigmoid" if use_calibrator else "raw_xgb_proba",
                 "test_metrics": xgb_test_metrics,
                 "external_test_metrics": xgb_ext_metrics,
+                "cv_metrics": xgb_cv_metrics,
                 "protein_cluster_metrics": cluster_metrics,
                 "top_features": top_features,
                 "limitations": "Trained on 9 ChEMBL protein targets; out-of-domain scaffolds (max Tanimoto < 0.30) carry elevated uncertainty.",

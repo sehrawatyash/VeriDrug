@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Cpu, Download } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Cpu, Download, Layers } from "lucide-react";
 
 import { AppShell } from "@/components/layout/AppShell";
 import { EvidenceBadge } from "@/components/science/EvidenceBadge";
@@ -26,6 +26,22 @@ interface CompoundOpt {
   canonical_smiles: string;
 }
 
+interface ModelBreakdownItem {
+  model_type: string;
+  algorithm: string;
+  raw_score: number;
+  calibrated_probability: number;
+  decision_threshold: number;
+  decision_label: string;
+}
+
+interface LocalFeatureSignal {
+  feature: string;
+  value: number;
+  impact: number;
+  direction: string;
+}
+
 interface PredResp {
   prediction_id: number;
   svg: string;
@@ -33,15 +49,21 @@ interface PredResp {
   target_name: string;
   protein_uniprot_id?: string;
   model_version: string;
+  model_type?: string;
+  model_validation_status?: string;
   algorithm: string;
   raw_score: number;
   calibrated_probability: number;
   decision_threshold: number;
   decision_label: string;
+  consensus_probability?: number;
+  model_breakdown?: ModelBreakdownItem[];
   predicted_pchembl?: number | null;
   applicability_domain_similarity: number;
   applicability_warning?: string | null;
   molecular_descriptors: Record<string, number>;
+  local_feature_signals?: LocalFeatureSignal[];
+  inference_ms?: number;
   evidence_category: string;
   disclaimer: string;
   created_at: string;
@@ -59,11 +81,52 @@ interface PredHistoryItem {
   created_at: string;
 }
 
+const MATCHED_PRESETS = [
+  {
+    label: "Gefitinib -> EGFR",
+    uniprot: "P00533",
+    smiles: "COc1cc2ncnc(Nc3ccc(F)c(Cl)c3)c2cc1OCCCN1CCOCC1",
+    note: "Verified selective EGFR tyrosine kinase inhibitor",
+  },
+  {
+    label: "Imatinib -> ABL1",
+    uniprot: "P00519",
+    smiles: "Cc1ccc(NC(=O)c2ccc(CN3CCN(C)CC3)cc2)cc1Nc1nccc(-c2cccnc2)n1",
+    note: "Type II BCR-ABL1 kinase inhibitor",
+  },
+  {
+    label: "Crizotinib -> ALK",
+    uniprot: "Q9UM73",
+    smiles: "C[C@@H](Oc1cc(-c2cnn(C3CCNCC3)c2)cnc1N)c1c(Cl)ccc(F)c1Cl",
+    note: "ALK tyrosine kinase inhibitor",
+  },
+  {
+    label: "Vemurafenib -> BRAF",
+    uniprot: "P15056",
+    smiles: "CCCS(=O)(=O)Nc1ccc(F)c(C(=O)c2c[nH]c3ncc(-c4ccc(Cl)cc4)cc23)c1F",
+    note: "Selective BRAF kinase inhibitor",
+  },
+  {
+    label: "InhA Direct Inhibitor -> InhA",
+    uniprot: "P9WGR1",
+    smiles: "Oc1cc(Cl)ccc1Oc1ccc(Cl)cc1Cl",
+    note: "Triclosan direct non-prodrug InhA enoyl-ACP reductase inhibitor",
+  },
+  {
+    label: "Isoniazid (Prodrug) -> InhA",
+    uniprot: "P9WGR1",
+    smiles: "NNC(=O)c1ccncc1",
+    note: "Parent prodrug requiring KatG activation into INH-NAD adduct",
+  },
+];
+
 export default function DtiPredictionPage() {
   const qc = useQueryClient();
   const { activeProjectId } = useAuth();
   const [targetId, setTargetId] = useState<number | null>(null);
-  const [smiles, setSmiles] = useState("COc1cc2ncnc(Nc3ccc(F)c(Cl)c3)c2cc1OCCCN1CCOCC1");
+  const [smiles, setSmiles] = useState(MATCHED_PRESETS[0].smiles);
+  const [modelType, setModelType] = useState("xgboost_dti");
+  const [presetNote, setPresetNote] = useState<string>(MATCHED_PRESETS[0].note);
 
   const { data: targets } = useQuery({
     queryKey: ["targets", ""],
@@ -78,7 +141,10 @@ export default function DtiPredictionPage() {
     queryFn: () => apiFetch<PredHistoryItem[]>("/ml/predictions?limit=25"),
   });
 
-  const activeTargetId = targetId ?? targets?.[0]?.id ?? null;
+  // Default to EGFR (matching Gefitinib preset) if user hasn't picked another target yet
+  const defaultTarget =
+    targets?.find((t) => t.uniprot_id === "P00533") ?? targets?.[0] ?? null;
+  const activeTargetId = targetId ?? defaultTarget?.id ?? null;
 
   const predictMut = useMutation({
     mutationFn: () =>
@@ -88,6 +154,7 @@ export default function DtiPredictionPage() {
           target_id: activeTargetId,
           smiles,
           project_id: activeProjectId,
+          model_type: modelType,
         }),
       }),
     onSuccess: () => {
@@ -98,10 +165,17 @@ export default function DtiPredictionPage() {
 
   const pred = predictMut.data;
 
+  const applyPreset = (p: (typeof MATCHED_PRESETS)[number]) => {
+    setSmiles(p.smiles);
+    setPresetNote(p.note);
+    const matched = targets?.find((t) => t.uniprot_id === p.uniprot);
+    if (matched) setTargetId(matched.id);
+  };
+
   return (
     <AppShell
       title="Drug–Target Interaction (DTI) Prediction"
-      subtitle="Run live XGBoost DTI inference & pChEMBL estimation with RDKit features and applicability-domain checks"
+      subtitle="Run live validated ML inference (XGBoost / Random Forest / DeepDTI MLP) & pChEMBL estimation with applicability-domain checks"
       actions={
         <Button
           size="sm"
@@ -122,18 +196,35 @@ export default function DtiPredictionPage() {
         <CardHeader>
           <CardTitle>Run Computational DTI Inference</CardTitle>
           <CardDescription>
-            Select a protein target, choose a reference drug or enter any valid SMILES string
+            Select a matched drug–target benchmark or enter any valid SMILES &amp; protein target
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs font-medium text-slate-500">Matched Benchmarks:</span>
+            {MATCHED_PRESETS.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => applyPreset(p)}
+                className="rounded border border-teal-200 bg-teal-50/70 px-2.5 py-0.5 text-xs font-medium text-teal-900 hover:bg-teal-100"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
           {compounds && compounds.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs font-medium text-slate-500">Quick SMILES:</span>
+              <span className="text-xs font-medium text-slate-500">Quick Reference SMILES:</span>
               {compounds.slice(0, 8).map((c) => (
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => setSmiles(c.canonical_smiles)}
+                  onClick={() => {
+                    setSmiles(c.canonical_smiles);
+                    setPresetNote(`Reference library compound: ${c.name}`);
+                  }}
                   className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs hover:border-teal-400 hover:bg-teal-50"
                 >
                   {c.name}
@@ -142,8 +233,12 @@ export default function DtiPredictionPage() {
             </div>
           )}
 
+          {presetNote && (
+            <p className="text-[11px] text-slate-500">{presetNote}</p>
+          )}
+
           <form
-            className="grid gap-3 md:grid-cols-4"
+            className="grid gap-3 md:grid-cols-6"
             onSubmit={(e) => {
               e.preventDefault();
               predictMut.mutate();
@@ -152,6 +247,7 @@ export default function DtiPredictionPage() {
             <Select
               value={activeTargetId ?? ""}
               onChange={(e) => setTargetId(Number(e.target.value))}
+              aria-label="Select protein target"
             >
               {targets?.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -159,12 +255,21 @@ export default function DtiPredictionPage() {
                 </option>
               ))}
             </Select>
+            <Select
+              value={modelType}
+              onChange={(e) => setModelType(e.target.value)}
+              aria-label="Select ML classifier"
+            >
+              <option value="xgboost_dti">XGBoost (Primary Calibrated)</option>
+              <option value="rf_baseline">Random Forest Baseline</option>
+              <option value="deep_dti">DeepDTI Neural MLP</option>
+            </Select>
             <Input
-              className="md:col-span-2 font-mono text-xs"
+              className="md:col-span-3 font-mono text-xs"
               required
               value={smiles}
               onChange={(e) => setSmiles(e.target.value)}
-              placeholder="Enter SMILES..."
+              placeholder="Enter canonical or isomeric SMILES..."
             />
             <Button type="submit" disabled={predictMut.isPending || !activeTargetId}>
               <Cpu className="h-4 w-4" />
@@ -178,74 +283,147 @@ export default function DtiPredictionPage() {
         isLoading={predictMut.isPending}
         error={predictMut.error as Error | null}
         isEmpty={!pred}
-        emptyTitle="Submit a compound–target pair to run XGBoost DTI inference"
-        emptyDescription="Predictions return calibrated probabilities, estimated pChEMBL, Tanimoto applicability-domain similarity, and uncertainty disclaimers."
+        emptyTitle="Submit a compound–target pair to run validated ML inference"
+        emptyDescription="Predictions return calibrated probabilities, multi-model consensus, estimated pChEMBL, Tanimoto applicability-domain similarity, and per-compound feature sensitivity."
       >
         {pred && (
-          <div className="grid gap-6 lg:grid-cols-3">
-            <Card>
-              <CardHeader>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <CardTitle className="min-w-0 flex-1">{pred.target_name}</CardTitle>
-                  <EvidenceBadge category={pred.evidence_category} />
-                </div>
-                <CardDescription>Model v{pred.model_version} · {pred.algorithm}</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <MoleculeSvg svg={pred.svg} alt="Predicted compound" />
-                <p className="break-all rounded bg-slate-50 p-2 font-mono text-[10px] text-slate-600">
-                  {pred.canonical_smiles}
-                </p>
-              </CardContent>
-            </Card>
+          <div className="space-y-6">
+            <div className="grid gap-6 lg:grid-cols-3">
+              <Card>
+                <CardHeader>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <CardTitle className="min-w-0 flex-1">{pred.target_name}</CardTitle>
+                    <EvidenceBadge category={pred.evidence_category} />
+                  </div>
+                  <CardDescription className="flex flex-wrap items-center gap-2 pt-1">
+                    <span>
+                      v{pred.model_version} · {pred.algorithm}
+                    </span>
+                    {pred.model_validation_status && (
+                      <Badge variant={pred.model_validation_status === "validated" ? "emerald" : "amber"}>
+                        <CheckCircle2 className="h-3 w-3" />
+                        {pred.model_validation_status}
+                      </Badge>
+                    )}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <MoleculeSvg svg={pred.svg} alt="Predicted compound" />
+                  <p className="break-all rounded bg-slate-50 p-2 font-mono text-[10px] text-slate-600">
+                    {pred.canonical_smiles}
+                  </p>
+                  {pred.inference_ms !== undefined && (
+                    <p className="text-[11px] text-slate-500">
+                      Live inference latency: <strong className="font-mono">{pred.inference_ms} ms</strong>
+                    </p>
+                  )}
+                </CardContent>
+              </Card>
 
-            <Card className="lg:col-span-2">
-              <CardHeader>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <CardTitle>Computational Prediction Output</CardTitle>
-                  <Badge variant={pred.decision_label === "Predicted Active" ? "emerald" : "amber"}>
-                    {pred.decision_label}
-                  </Badge>
-                </div>
-                <CardDescription>{pred.disclaimer}</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4 text-xs">
-                {pred.applicability_warning && (
-                  <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-                    <span>{pred.applicability_warning}</span>
-                  </div>
-                )}
-
-                <div className="grid gap-3 sm:grid-cols-4">
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <p className="text-slate-500">Calibrated Probability</p>
-                    <p className="mt-1 text-lg font-bold text-teal-800">{pred.calibrated_probability.toFixed(3)}</p>
-                  </div>
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <p className="text-slate-500">Raw XGB Score</p>
-                    <p className="mt-1 text-lg font-bold text-slate-900">{pred.raw_score.toFixed(3)}</p>
-                  </div>
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <p className="text-slate-500">Est. pChEMBL (XGBReg)</p>
-                    <p className="mt-1 text-lg font-bold text-indigo-800">{pred.predicted_pchembl?.toFixed(2) ?? "—"}</p>
-                  </div>
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <p className="text-slate-500">AD Max Tanimoto</p>
-                    <p className="mt-1 text-lg font-bold text-slate-900">{pred.applicability_domain_similarity.toFixed(3)}</p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  {Object.entries(pred.molecular_descriptors).slice(0, 6).map(([k, v]) => (
-                    <div key={k} className="min-w-0">
-                      <p className="truncate text-[10px] text-slate-500">{k}</p>
-                      <p className="font-semibold">{v}</p>
+              <Card className="lg:col-span-2">
+                <CardHeader>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <CardTitle>Computational Prediction &amp; Multi-Model Consensus</CardTitle>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="neutral">Threshold: {pred.decision_threshold.toFixed(2)}</Badge>
+                      <Badge variant={pred.decision_label === "Predicted Active" ? "emerald" : "amber"}>
+                        {pred.decision_label}
+                      </Badge>
                     </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
+                  </div>
+                  <CardDescription>{pred.disclaimer}</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4 text-xs">
+                  {pred.applicability_warning && (
+                    <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                      <span>{pred.applicability_warning}</span>
+                    </div>
+                  )}
+
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    <div className="rounded-lg border border-slate-200 p-3">
+                      <p className="text-slate-500">Calibrated Prob.</p>
+                      <p className="mt-1 text-lg font-bold text-teal-800">{pred.calibrated_probability.toFixed(3)}</p>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 p-3">
+                      <p className="text-slate-500">Ensemble Consensus</p>
+                      <p className="mt-1 text-lg font-bold text-slate-900">
+                        {(pred.consensus_probability ?? pred.calibrated_probability).toFixed(3)}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 p-3">
+                      <p className="text-slate-500">Est. pChEMBL (XGBReg)</p>
+                      <p className="mt-1 text-lg font-bold text-indigo-800">{pred.predicted_pchembl?.toFixed(2) ?? "—"}</p>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 p-3">
+                      <p className="text-slate-500">AD Max Tanimoto</p>
+                      <p className="mt-1 text-lg font-bold text-slate-900">{pred.applicability_domain_similarity.toFixed(3)}</p>
+                    </div>
+                  </div>
+
+                  {/* Multi-model comparison breakdown */}
+                  {pred.model_breakdown && pred.model_breakdown.length > 0 && (
+                    <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                      <p className="flex items-center gap-1.5 font-semibold text-slate-800">
+                        <Layers className="h-3.5 w-3.5 text-teal-700" />
+                        Cross-Model Comparison on This Pair
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        {pred.model_breakdown.map((mb) => (
+                          <div key={mb.model_type} className="rounded border border-slate-200 bg-white p-2.5">
+                            <p className="truncate font-semibold text-slate-900">{mb.algorithm}</p>
+                            <div className="mt-1 flex items-center justify-between">
+                              <span className="font-mono font-bold text-teal-800">
+                                {mb.calibrated_probability.toFixed(3)}
+                              </span>
+                              <Badge variant={mb.decision_label === "Predicted Active" ? "emerald" : "neutral"}>
+                                {mb.decision_label === "Predicted Active" ? "Active" : "Inactive"}
+                              </Badge>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Per-prediction feature sensitivity */}
+                  {pred.local_feature_signals && pred.local_feature_signals.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="font-semibold text-slate-800">Local Molecular Drivers for This Prediction</p>
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        {pred.local_feature_signals.slice(0, 8).map((sig) => (
+                          <div key={sig.feature} className="rounded border border-slate-200 bg-white p-2">
+                            <p className="truncate font-mono text-[11px] font-semibold text-slate-800">{sig.feature}</p>
+                            <p className="text-[11px] text-slate-500">val={sig.value}</p>
+                            <p
+                              className={`font-mono text-[11px] font-semibold ${
+                                sig.impact > 0
+                                  ? "text-emerald-700"
+                                  : sig.impact < 0
+                                  ? "text-rose-700"
+                                  : "text-slate-500"
+                              }`}
+                            >
+                              {sig.impact >= 0 ? `+${sig.impact.toFixed(3)}` : sig.impact.toFixed(3)}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    {Object.entries(pred.molecular_descriptors).slice(0, 6).map(([k, v]) => (
+                      <div key={k} className="min-w-0">
+                        <p className="truncate text-[10px] text-slate-500">{k}</p>
+                        <p className="font-semibold">{v}</p>
+                      </div>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
           </div>
         )}
       </StateWrapper>

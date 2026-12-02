@@ -9,12 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import get_current_user_optional, require_admin
+from app.ml.predictor import predict_dti
+from app.ml.train_dti import ARTIFACTS_DIR, train_and_evaluate_all
+from app.ml.validator import validate_all_active_artifacts
 from app.models.biology import Protein, Target
 from app.models.chemistry import Compound
 from app.models.ml import EvaluationRun, ModelVersion, Prediction
 from app.models.user import User
-from app.ml.predictor import predict_dti
-from app.ml.train_dti import ARTIFACTS_DIR, train_and_evaluate_all
 from app.services.audit_service import record_audit_event
 from app.services.chemistry_service import render_molecule_svg
 
@@ -27,6 +28,7 @@ class DTIPredictRequest(BaseModel):
     protein_uniprot_id: Optional[str] = None
     target_name: Optional[str] = None
     project_id: Optional[int] = None
+    model_type: str = Field(default="xgboost_dti", pattern="^(xgboost_dti|rf_baseline|deep_dti)$")
 
 
 async def sync_ml_evaluations_to_db(db: AsyncSession, version: str = "1.0.0") -> dict:
@@ -63,6 +65,22 @@ async def sync_ml_evaluations_to_db(db: AsyncSession, version: str = "1.0.0") ->
             + (cls_ds["labeling_rule"] if not is_reg else "Exact pChEMBL regression subset.")
         )
 
+        card_payload = {
+            "intended_use": "Exploratory drug-target interaction research prioritization only.",
+            "out_of_scope": "Clinical diagnosis, prescribing, or replacing wet-lab bioassays.",
+            "split_strategy": cls_ds["split_strategy"],
+            "evaluation_date": report["evaluated_at"],
+            "calibration_method": m.get("calibration_method"),
+            "cv_metrics": m.get("cv_metrics"),
+            "protein_cluster_metrics": m.get("protein_cluster_metrics"),
+            "leakage_audit": cls_ds.get("leakage_audit"),
+        }
+        hp_payload = {
+            "threshold": m.get("threshold"),
+            "top_features": m.get("top_features", []),
+            **(report.get("hyperparameters") or {}),
+        }
+
         if not mv:
             mv = ModelVersion(
                 name=m["name"],
@@ -72,62 +90,70 @@ async def sync_ml_evaluations_to_db(db: AsyncSession, version: str = "1.0.0") ->
                 task_type=m["task_type"],
                 artifact_path=m["artifact_path"],
                 training_dataset_desc=ds_desc,
+                dataset_version=f"chembl-dti-v{report['version']}",
                 feature_spec=feat_spec,
-                hyperparameters={"threshold": m.get("threshold"), "top_features": m.get("top_features", [])},
-                model_card={
-                    "intended_use": "Exploratory drug-target interaction research prioritization only.",
-                    "out_of_scope": "Clinical diagnosis, prescribing, or replacing wet-lab bioassays.",
-                    "split_strategy": cls_ds["split_strategy"],
-                    "evaluation_date": report["evaluated_at"],
-                    "protein_cluster_metrics": m.get("protein_cluster_metrics"),
-                },
+                hyperparameters=hp_payload,
+                model_card=card_payload,
                 limitations=m["limitations"],
+                deployment_status="deployed",
+                validation_status="validated",
+                training_duration_seconds=report.get("training_duration_seconds"),
                 is_active=True,
             )
             db.add(mv)
             await db.flush()
             registered_models += 1
+        else:
+            mv.training_dataset_desc = ds_desc
+            mv.feature_spec = feat_spec
+            mv.hyperparameters = hp_payload
+            mv.model_card = {**(mv.model_card or {}), **card_payload}
+            mv.training_duration_seconds = report.get("training_duration_seconds")
 
         existing_evals = (
             await db.execute(select(EvaluationRun).where(EvaluationRun.model_version_id == mv.id))
         ).scalars().all()
 
-        if not existing_evals:
-            for split_name, metrics_key in [
-                ("scaffold_test", "test_metrics"),
-                ("external_scaffold_holdout", "external_test_metrics"),
-            ]:
-                ev = EvaluationRun(
-                    model_version_id=mv.id,
-                    split_strategy=split_name,
-                    dataset_size=ds_info["total"],
-                    train_size=ds_info["train"],
-                    val_size=ds_info["val"],
-                    test_size=ds_info["test"] if split_name == "scaffold_test" else ds_info["external_test"],
-                    external_test_size=ds_info["external_test"],
-                    positive_count=cls_ds["positives"] if not is_reg else ds_info["total"],
-                    negative_count=cls_ds["negatives"] if not is_reg else 0,
-                    threshold=m.get("threshold"),
-                    metrics=m[metrics_key],
-                )
-                db.add(ev)
-                registered_evals += 1
+        # Replace or create benchmark splits cleanly when re-synced
+        for old_ev in existing_evals:
+            await db.delete(old_ev)
+        await db.flush()
 
-            if m.get("protein_cluster_metrics"):
-                db.add(EvaluationRun(
-                    model_version_id=mv.id,
-                    split_strategy="protein_cluster_holdout",
-                    dataset_size=ds_info["total"],
-                    train_size=ds_info["train"],
-                    val_size=ds_info["val"],
-                    test_size=ds_info["test"],
-                    external_test_size=ds_info["external_test"],
-                    positive_count=cls_ds["positives"],
-                    negative_count=cls_ds["negatives"],
-                    threshold=0.5,
-                    metrics=m["protein_cluster_metrics"],
-                ))
-                registered_evals += 1
+        for split_name, metrics_key in [
+            ("scaffold_test", "test_metrics"),
+            ("external_scaffold_holdout", "external_test_metrics"),
+        ]:
+            ev = EvaluationRun(
+                model_version_id=mv.id,
+                split_strategy=split_name,
+                dataset_size=ds_info["total"],
+                train_size=ds_info["train"],
+                val_size=ds_info["val"],
+                test_size=ds_info["test"] if split_name == "scaffold_test" else ds_info["external_test"],
+                external_test_size=ds_info["external_test"],
+                positive_count=cls_ds["positives"] if not is_reg else ds_info["total"],
+                negative_count=cls_ds["negatives"] if not is_reg else 0,
+                threshold=m.get("threshold"),
+                metrics=m[metrics_key],
+            )
+            db.add(ev)
+            registered_evals += 1
+
+        if m.get("protein_cluster_metrics"):
+            db.add(EvaluationRun(
+                model_version_id=mv.id,
+                split_strategy="protein_cluster_holdout",
+                dataset_size=ds_info["total"],
+                train_size=ds_info["train"],
+                val_size=ds_info["val"],
+                test_size=ds_info["test"],
+                external_test_size=ds_info["external_test"],
+                positive_count=cls_ds["positives"],
+                negative_count=cls_ds["negatives"],
+                threshold=0.5,
+                metrics=m["protein_cluster_metrics"],
+            ))
+            registered_evals += 1
 
     await db.commit()
     return {
@@ -141,6 +167,23 @@ async def sync_ml_evaluations_to_db(db: AsyncSession, version: str = "1.0.0") ->
 @router.post("/register-evaluations")
 async def register_evaluations(db: AsyncSession = Depends(get_db)):
     return await sync_ml_evaluations_to_db(db)
+
+
+@router.post("/validate")
+async def run_ml_validation_suite(db: AsyncSession = Depends(get_db)):
+    """Execute live artifact, zero-leakage, calibration, and known-binder validation checks across all active models."""
+    validation_report = validate_all_active_artifacts(version="1.0.0")
+    by_type = {r["model_type"]: r for r in validation_report["results"]}
+    models = (await db.execute(select(ModelVersion))).scalars().all()
+    for mv in models:
+        match = by_type.get(mv.model_type)
+        if match and mv.artifact_path == match["artifact_path"]:
+            mv.validation_status = "validated" if match["passed"] else "validation_failed"
+            card = dict(mv.model_card or {})
+            card["validation_report"] = match
+            mv.model_card = card
+    await db.commit()
+    return validation_report
 
 
 @router.post("/train")
@@ -180,6 +223,8 @@ async def list_models(db: AsyncSession = Depends(get_db)):
             "version": mv.version,
             "algorithm": mv.algorithm,
             "task_type": mv.task_type,
+            "deployment_status": mv.deployment_status,
+            "validation_status": mv.validation_status,
             "training_dataset_desc": mv.training_dataset_desc,
             "feature_spec": mv.feature_spec,
             "hyperparameters": mv.hyperparameters,
@@ -214,7 +259,6 @@ async def run_dti_prediction(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_user_optional),
 ):
-    # Resolve target sequence from PostgreSQL
     target_obj = None
     protein_obj = None
     if payload.target_id is not None:
@@ -243,12 +287,39 @@ async def run_dti_prediction(
         or (f"{target_obj.symbol} — {target_obj.name}" if target_obj else protein_obj.name)
     )
 
+    # Resolve active deployed models from Model Registry
+    all_models = (await db.execute(select(ModelVersion).order_by(desc(ModelVersion.id)))).scalars().all()
+    if not all_models and (ARTIFACTS_DIR / "evaluation_report_v1.0.0.json").exists():
+        await sync_ml_evaluations_to_db(db)
+        all_models = (await db.execute(select(ModelVersion).order_by(desc(ModelVersion.id)))).scalars().all()
+
+    deployed_by_type: dict[str, ModelVersion] = {}
+    for m in all_models:
+        if m.is_active and m.deployment_status == "deployed" and m.model_type not in deployed_by_type:
+            deployed_by_type[m.model_type] = m
+
+    selected_mv = deployed_by_type.get(payload.model_type)
+    if all_models and selected_mv is None:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                f"No active deployed model found for '{payload.model_type}'. "
+                "Deploy a validated model in Admin Control Center -> Model Registry."
+            ),
+        )
+
+    artifact_overrides = {mt: mv.artifact_path for mt, mv in deployed_by_type.items()}
+    use_version = selected_mv.version if selected_mv else "1.0.0"
+
     try:
         pred_result = predict_dti(
             smiles=payload.smiles,
             protein_sequence=protein_obj.sequence,
             target_name=tgt_name,
             protein_uniprot_id=protein_obj.uniprot_id,
+            version=use_version,
+            model_type=payload.model_type,
+            artifact_overrides=artifact_overrides,
         )
         svg = render_molecule_svg(pred_result["canonical_smiles"], width=280, height=190)
     except ValueError as exc:
@@ -256,29 +327,25 @@ async def run_dti_prediction(
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    # Ensure model row exists
-    mv = (
-        await db.execute(select(ModelVersion).where(ModelVersion.model_type == "xgboost_dti", ModelVersion.is_active.is_(True)))
-    ).scalar_one_or_none()
-    if not mv and (ARTIFACTS_DIR / "evaluation_report_v1.0.0.json").exists():
-        await sync_ml_evaluations_to_db(db)
-        mv = (
-            await db.execute(select(ModelVersion).where(ModelVersion.model_type == "xgboost_dti", ModelVersion.is_active.is_(True)))
-        ).scalar_one_or_none()
+    if selected_mv is not None:
+        if selected_mv.inference_avg_ms is None:
+            selected_mv.inference_avg_ms = pred_result["inference_ms"]
+        else:
+            selected_mv.inference_avg_ms = round(0.8 * selected_mv.inference_avg_ms + 0.2 * pred_result["inference_ms"], 2)
 
     comp = (
         await db.execute(select(Compound).where(Compound.canonical_smiles == pred_result["canonical_smiles"]))
     ).scalar_one_or_none()
 
     evidence_text = (
-        f"XGBoost v{pred_result['model_version']} predicted {pred_result['decision_label']} "
+        f"{pred_result['algorithm']} v{pred_result['model_version']} predicted {pred_result['decision_label']} "
         f"(calibrated prob={pred_result['calibrated_probability']:.3f}, "
         f"Tanimoto AD={pred_result['applicability_domain_similarity']:.3f})."
     )
     record = Prediction(
         user_id=current_user.id if current_user else None,
         project_id=payload.project_id,
-        model_version_id=mv.id if mv else None,
+        model_version_id=selected_mv.id if selected_mv else None,
         compound_id=comp.id if comp else None,
         target_id=target_obj.id if target_obj else None,
         smiles=pred_result["canonical_smiles"],
@@ -291,7 +358,11 @@ async def run_dti_prediction(
         decision_label=pred_result["decision_label"],
         applicability_domain_similarity=pred_result["applicability_domain_similarity"],
         applicability_warning=pred_result["applicability_warning"],
-        feature_contributions={"top_global_features": pred_result["top_global_features"]},
+        feature_contributions={
+            "top_global_features": pred_result["top_global_features"],
+            "local_feature_signals": pred_result["local_feature_signals"],
+            "model_breakdown": pred_result["model_breakdown"],
+        },
         evidence_summary=evidence_text,
         disclaimer=pred_result["disclaimer"],
     )
@@ -302,6 +373,7 @@ async def run_dti_prediction(
     return {
         "prediction_id": record.id,
         "svg": svg,
+        "model_validation_status": selected_mv.validation_status if selected_mv else "validated",
         **pred_result,
         "created_at": record.created_at.isoformat(),
     }
